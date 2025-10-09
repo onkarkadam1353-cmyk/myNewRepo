@@ -1,9 +1,10 @@
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.orm import Session
 from db import Base, engine, get_db
-from models import License
+from models import License, User,Admin
 from typing import List
-from schemas import LicenseGenerateRequest, LicenseResponse
+from schemas import LicenseGenerateRequest, LicenseResponse,UserCreateRequest, UserResponse,AdminLoginRequest,UserUpdateRequest
+from utils_auth import hash_password
 # =================== License Generation ===================
 from datetime import datetime, timedelta
 from schemas import LicenseGenerateRequest
@@ -17,10 +18,21 @@ Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
-#this is api for genereate linces
 @app.post("/admin/generate-license")
 def generate_license_api(request: LicenseGenerateRequest, db: Session = Depends(get_db)):
-    # 1. Generate JWT token
+    """
+    Generate a license for an existing user.
+    If user_id is provided, the user must exist.
+    """
+    # Validate user_id
+    if request.user_id is None:
+        raise HTTPException(status_code=400, detail="user_id is required to generate a license")
+
+    user = db.query(User).filter(User.id == request.user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Generate license token
     token = create_license_token(
         {
             "product_id": request.product_id,
@@ -29,16 +41,16 @@ def generate_license_api(request: LicenseGenerateRequest, db: Session = Depends(
             "expiration_days": request.expiration_days,
             "license_type": request.license_type,
             "version": request.version,
-            "product_codes": request.product_codes      #   here we add new line
+            "product_codes": request.product_codes,
+            "user_id": request.user_id
         },
         expires_delta=request.expiration_days,
     )
 
-  
-    # 3. Calculate expiration_date
+    # Calculate expiration date
     expiration_date = datetime.now() + timedelta(days=request.expiration_days)
 
-    # 4. Save in DB with all required fields
+    # Save license in DB
     new_license = License(
         product_id=request.product_id,
         product=request.product,
@@ -46,20 +58,21 @@ def generate_license_api(request: LicenseGenerateRequest, db: Session = Depends(
         expiration_days=request.expiration_days,
         license_type=request.license_type,
         version=request.version,
-        license_token=token,          # store JWT here
+        license_token=token,
         expiration_date=expiration_date,
-        product_codes=request.product_codes,  #====>  we add line here 
+        product_codes=request.product_codes,
+        user_id=request.user_id
     )
 
     db.add(new_license)
     db.commit()
     db.refresh(new_license)
 
-    # 5. Return JSON response
     return {
         "status": "ok",
         "license_token": token,
         "features": request.features,
+        "user_id": request.user_id,
         "expires_in_days": request.expiration_days
     }
 
@@ -135,3 +148,83 @@ def get_all_licenses(db: Session = Depends(get_db)):
     """Return all licenses stored in DB."""
     licenses = db.query(License).all()
     return licenses
+
+#============================================================= user api ===========================
+@app.post("/admin/users", response_model=UserResponse)
+def create_user(request: UserCreateRequest, db: Session = Depends(get_db)):
+    """Admin creates a new user."""
+    # check duplicate username/email
+    existing_user = db.query(User).filter(
+        (User.username == request.username) | (User.email == request.email)
+    ).first()
+    if existing_user:
+        raise HTTPException(status_code=400, detail="Username or email already exists")
+
+    new_user = User(
+        name=request.name,
+        username=request.username,
+        email=request.email,
+        mobile_number=request.mobile_number,
+        password_hash=hash_password(request.password)
+    )
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return new_user
+
+
+@app.get("/admin/users", response_model=List[UserResponse])
+def get_all_users(db: Session = Depends(get_db)):
+    """List all users."""
+    return db.query(User).all()
+
+# ------------------ UPDATE USER ------------------
+
+@app.put("/admin/users/{user_id}", response_model=UserResponse)
+def update_user(user_id: int, request: UserUpdateRequest, db: Session = Depends(get_db)):
+    """Admin updates a user's details."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # Update fields only if provided
+    if request.name is not None:
+        user.name = request.name
+    if request.username is not None:
+        user.username = request.username
+    if request.email is not None:
+        user.email = request.email
+    if request.mobile_number is not None:
+        user.mobile_number = request.mobile_number
+    if request.password is not None:
+        user.password_hash = hash_password(request.password)
+
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+
+# ------------------ DELETE USER ------------------
+
+@app.delete("/admin/users/{user_id}")
+def delete_user(user_id: int, db: Session = Depends(get_db)):  
+    """Admin deletes a user."""
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    db.delete(user)
+    db.commit()
+    return {"status": "ok", "message": f"User {user.username} deleted successfully"}
+#=================================================== Admin Login ===============================================
+
+@app.post("/admin/login")
+def admin_login(request: AdminLoginRequest, db: Session = Depends(get_db)):
+    admin = db.query(Admin).filter(Admin.login_id == request.login_id,
+                                   Admin.password == request.password).first()
+    if not admin:
+        raise HTTPException(status_code=401, detail="Invalid login ID or password")
+    return {"status": "ok", "message": "Login successful"}
+
+

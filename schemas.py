@@ -2,7 +2,7 @@
 # schemas.py
 from datetime import datetime
 from typing import List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel,EmailStr
 
 #generate lincense 
 class LicenseGenerateRequest(BaseModel):
@@ -13,8 +13,7 @@ class LicenseGenerateRequest(BaseModel):
     license_type: str
     version: str  
     product_codes: Optional[List[str]] = None
-
-
+    user_id: Optional[int] = None
 
 
 # ... your existing schemas ...
@@ -28,8 +27,6 @@ class LicenseUpdateRequest(BaseModel):
     version: Optional[str] = None
     product_codes: Optional[List[str]] = None
     #regenerate_token: Optional[bool] = False  # if you want to make a new token
-
-
 
 
 # ✅ get list of linces
@@ -49,3 +46,38 @@ class LicenseResponse(BaseModel):
     class Config:
         orm_mode = True  # important so Pydantic can read from SQLAlchemy ORM objects
 
+
+# =========== User Schemas ===========
+class UserCreateRequest(BaseModel):
+    name: str
+    username: str
+    email: EmailStr
+    mobile_number: str
+    password: str  # plain text (will be hashed before saving)
+
+class UserResponse(BaseModel):
+    id: int
+    name: str
+    username: str
+    email: EmailStr
+    mobile_number: str
+    created_at: datetime
+
+    class Config:
+        orm_mode = True
+
+
+class UserUpdateRequest(BaseModel):
+    name: Optional[str] = None
+    username: Optional[str] = None
+    email: Optional[str] = None
+    mobile_number: Optional[str] = None
+    password: Optional[str] = None
+
+
+
+#=============================== Admin Login =========================
+
+class AdminLoginRequest(BaseModel):
+    login_id: str
+    password: str
